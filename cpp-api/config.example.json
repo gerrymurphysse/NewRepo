@@ -1,0 +1,51 @@
+{
+  "server": {
+    "port": 8443,
+    "host": "0.0.0.0",
+    "enable_https": false,
+    "ssl_cert_path": "./certs/server.crt",
+    "ssl_key_path": "./certs/server.key",
+    "threads": 4
+  },
+  "directories": {
+    "csv_directory": "./csv_data",
+    "upload_directory": "./csv_data",
+    "web_root": "./web",
+    "history_file": "./upload_history/history.json"
+  },
+  "authentication": {
+    "token_lifetime_seconds": 300,
+    "api_credentials": {
+      "username": "admin",
+      "password": "admin123"
+    },
+    "web_credentials": {
+      "username": "webuser",
+      "password": "webpass123"
+    }
+  },
+  "upload": {
+    "max_file_size_mb": 100,
+    "allowed_extensions": [".csv"],
+    "enable_overwrite": true
+  },
+  "csv_parsing": {
+    "delimiter": ",",
+    "quote_char": "\"",
+    "auto_detect_types": true,
+    "trim_whitespace": true
+  },
+  "security": {
+    "enable_cors": false,
+    "allowed_origins": ["*"],
+    "enable_rate_limiting": false,
+    "max_requests_per_minute": 60,
+    "sanitize_filenames": true
+  },
+  "logging": {
+    "enable_logging": true,
+    "log_file": "./server.log",
+    "log_level": "info",
+    "log_requests": true
+  }
+}

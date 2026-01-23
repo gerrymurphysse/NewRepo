@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CSV API - Upload File</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <nav class="navbar">
+        <div class="nav-container">
+            <h1>CSV API Server</h1>
+            <div class="nav-links">
+                <a href="upload.html" class="active">Upload</a>
+                <a href="history.html">History</a>
+                <a href="#" id="logout">Logout</a>
+            </div>
+        </div>
+    </nav>
+
+    <div class="container">
+        <div class="card">
+            <h2>Upload CSV File</h2>
+
+            <div class="upload-section">
+                <form id="uploadForm">
+                    <div class="file-input-wrapper">
+                        <input type="file" id="fileInput" name="file" accept=".csv" required>
+                        <label for="fileInput" class="file-label">
+                            <span id="fileName">Choose a CSV file...</span>
+                        </label>
+                    </div>
+
+                    <button type="submit" class="btn btn-primary" id="uploadBtn">
+                        Upload File
+                    </button>
+                </form>
+
+                <div id="uploadProgress" class="progress-bar" style="display: none;">
+                    <div class="progress-fill"></div>
+                </div>
+
+                <div id="message" class="message" style="display: none;"></div>
+            </div>
+
+            <div class="info-section">
+                <h3>Current CSV Files</h3>
+                <div id="fileList" class="file-list">
+                    <p class="loading">Loading files...</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+    <script>
+        checkAuth();
+
+        // File input change handler
+        document.getElementById('fileInput').addEventListener('change', (e) => {
+            const fileName = e.target.files[0]?.name || 'Choose a CSV file...';
+            document.getElementById('fileName').textContent = fileName;
+        });
+
+        // Upload form handler
+        document.getElementById('uploadForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+
+            const fileInput = document.getElementById('fileInput');
+            const file = fileInput.files[0];
+            const messageDiv = document.getElementById('message');
+            const uploadBtn = document.getElementById('uploadBtn');
+            const progressBar = document.getElementById('uploadProgress');
+
+            if (!file) {
+                showMessage('Please select a file', 'error');
+                return;
+            }
+
+            const formData = new FormData();
+            formData.append('file', file);
+
+            uploadBtn.disabled = true;
+            uploadBtn.textContent = 'Uploading...';
+            progressBar.style.display = 'block';
+
+            try {
+                const token = localStorage.getItem('token');
+                const response = await fetch('/api/csv/upload', {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': `Bearer ${token}`
+                    },
+                    body: formData
+                });
+
+                const data = await response.json();
+
+                if (data.success) {
+                    showMessage(`File "${data.filename}" uploaded successfully!`, 'success');
+                    fileInput.value = '';
+                    document.getElementById('fileName').textContent = 'Choose a CSV file...';
+                    loadFileList();
+                } else {
+                    showMessage('Upload failed: ' + (data.error || 'Unknown error'), 'error');
+                }
+            } catch (error) {
+                showMessage('Upload error: ' + error.message, 'error');
+            } finally {
+                uploadBtn.disabled = false;
+                uploadBtn.textContent = 'Upload File';
+                progressBar.style.display = 'none';
+            }
+        });
+
+        // Load file list
+        async function loadFileList() {
+            const fileListDiv = document.getElementById('fileList');
+
+            try {
+                const token = localStorage.getItem('token');
+                const response = await fetch('/api/csv/list', {
+                    headers: {
+                        'Authorization': `Bearer ${token}`
+                    }
+                });
+
+                const data = await response.json();
+
+                if (data.success && data.files.length > 0) {
+                    fileListDiv.innerHTML = data.files.map(file => `
+                        <div class="file-item">
+                            <div class="file-name">${file.filename}</div>
+                            <div class="file-size">${formatFileSize(file.size)}</div>
+                        </div>
+                    `).join('');
+                } else {
+                    fileListDiv.innerHTML = '<p class="no-data">No CSV files found</p>';
+                }
+            } catch (error) {
+                fileListDiv.innerHTML = '<p class="error">Error loading files</p>';
+            }
+        }
+
+        function showMessage(text, type) {
+            const messageDiv = document.getElementById('message');
+            messageDiv.textContent = text;
+            messageDiv.className = 'message ' + type;
+            messageDiv.style.display = 'block';
+
+            setTimeout(() => {
+                messageDiv.style.display = 'none';
+            }, 5000);
+        }
+
+        function formatFileSize(bytes) {
+            if (bytes < 1024) return bytes + ' B';
+            if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(2) + ' KB';
+            return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+        }
+
+        // Logout handler
+        document.getElementById('logout').addEventListener('click', (e) => {
+            e.preventDefault();
+            logout();
+        });
+
+        // Load file list on page load
+        loadFileList();
+    </script>
+</body>
+</html>

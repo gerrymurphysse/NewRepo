@@ -1,0 +1,66 @@
+# Build directories
+build/
+cmake-build-*/
+
+# Compiled Object files
+*.o
+*.obj
+*.lo
+*.slo
+
+# Compiled Dynamic libraries
+*.so
+*.dylib
+*.dll
+
+# Compiled Static libraries
+*.a
+*.lib
+*.la
+
+# Executables
+*.exe
+*.out
+csv_api_server
+
+# CMake
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+Makefile
+*.cmake
+!CMakeLists.txt
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# External dependencies
+external/Crow/
+external/cpp-base64/
+
+# Data and uploads
+csv_data/*.csv
+!csv_data/sample.csv
+upload_history/*.json
+
+# SSL certificates
+certs/*.key
+certs/*.crt
+certs/*.pem
+
+# Logs
+*.log
+
+# Temporary files
+*.tmp
+*.temp
+.cache/
+
+# Package managers
+node_modules/
+packages/

@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CSV API - Upload History</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <nav class="navbar">
+        <div class="nav-container">
+            <h1>CSV API Server</h1>
+            <div class="nav-links">
+                <a href="upload.html">Upload</a>
+                <a href="history.html" class="active">History</a>
+                <a href="#" id="logout">Logout</a>
+            </div>
+        </div>
+    </nav>
+
+    <div class="container">
+        <div class="card">
+            <h2>Upload History</h2>
+
+            <div class="history-section">
+                <div id="historyList" class="history-list">
+                    <p class="loading">Loading history...</p>
+                </div>
+            </div>
+
+            <button class="btn btn-secondary" id="refreshBtn">Refresh History</button>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+    <script>
+        checkAuth();
+
+        async function loadHistory() {
+            const historyListDiv = document.getElementById('historyList');
+            historyListDiv.innerHTML = '<p class="loading">Loading history...</p>';
+
+            try {
+                const token = localStorage.getItem('token');
+                const response = await fetch('/api/upload/history', {
+                    headers: {
+                        'Authorization': `Bearer ${token}`
+                    }
+                });
+
+                const data = await response.json();
+
+                if (data.success && data.history.length > 0) {
+                    const reversedHistory = [...data.history].reverse();
+
+                    historyListDiv.innerHTML = `
+                        <div class="table-wrapper">
+                            <table class="history-table">
+                                <thead>
+                                    <tr>
+                                        <th>Filename</th>
+                                        <th>User</th>
+                                        <th>Size</th>
+                                        <th>Upload Time</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    ${reversedHistory.map(entry => `
+                                        <tr>
+                                            <td data-label="Filename">${entry.filename}</td>
+                                            <td data-label="User">${entry.username}</td>
+                                            <td data-label="Size">${formatFileSize(entry.fileSize)}</td>
+                                            <td data-label="Upload Time">${entry.timestamp}</td>
+                                        </tr>
+                                    `).join('')}
+                                </tbody>
+                            </table>
+                        </div>
+                    `;
+                } else {
+                    historyListDiv.innerHTML = '<p class="no-data">No upload history found</p>';
+                }
+            } catch (error) {
+                historyListDiv.innerHTML = '<p class="error">Error loading history: ' + error.message + '</p>';
+            }
+        }
+
+        function formatFileSize(bytes) {
+            if (bytes < 1024) return bytes + ' B';
+            if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(2) + ' KB';
+            return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+        }
+
+        // Logout handler
+        document.getElementById('logout').addEventListener('click', (e) => {
+            e.preventDefault();
+            logout();
+        });
+
+        // Refresh button handler
+        document.getElementById('refreshBtn').addEventListener('click', loadHistory);
+
+        // Load history on page load
+        loadHistory();
+
+        // Auto-refresh every 30 seconds
+        setInterval(loadHistory, 30000);
+    </script>
+</body>
+</html>
