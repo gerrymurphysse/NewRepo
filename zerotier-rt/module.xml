@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Niagara N4 ZeroTier Driver Module Descriptor
+  Module: zerotier-rt
+  Vendor: Custom
+  Description: ZeroTier libzt-based network driver for Niagara N4.
+               Uses embedded ZeroTier stack (no ZeroTier daemon required).
+               Supports joining pre-configured networks and discovering
+               active nodes within those networks.
+-->
+<module
+    moduleName="zerotier-rt"
+    preferredSymbol="zerotier"
+    bajaVersion="1.0"
+    vendor="Custom"
+    vendorVersion="1.0.0.0"
+    description="ZeroTier libzt driver for Niagara N4 - embedded P2P networking without ZeroTier daemon"
+    >
+
+  <!-- Runtime JAR: contains driver classes + bundled libzt.jar natives -->
+  <runtimeProfile>
+    <jar file="zerotier-rt.jar"/>
+    <!-- libzt JAR with embedded native libraries for each platform -->
+    <jar file="libzt-java.jar"/>
+  </runtimeProfile>
+
+  <!-- Workbench/UI profile -->
+  <docProfile>
+    <jar file="zerotier-rtdoc.jar"/>
+  </docProfile>
+
+  <dependencies>
+    <depend moduleName="nre"       vendor="Tridium"/>
+    <depend moduleName="baja"      vendor="Tridium"/>
+    <depend moduleName="bajaui"    vendor="Tridium"/>
+    <depend moduleName="workbench" vendor="Tridium"/>
+    <depend moduleName="web"       vendor="Tridium"/>
+    <depend moduleName="driver"    vendor="Tridium"/>
+    <depend moduleName="schedule"  vendor="Tridium"/>
+    <depend moduleName="alarm"     vendor="Tridium"/>
+  </dependencies>
+
+</module>

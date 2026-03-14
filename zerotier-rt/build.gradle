@@ -1,0 +1,93 @@
+/*
+ * Niagara N4 ZeroTier Driver - Build Script
+ *
+ * Prerequisites:
+ *   1. Niagara N4 SDK installed (NIAGARA_HOME env var set)
+ *   2. libzt Java JAR built from https://github.com/zerotier/libzt
+ *      Run: ./build.sh host-jar  (in the libzt repo)
+ *      Then copy the resulting libzt-<version>.jar to libs/libzt-java.jar
+ *
+ * Build: gradlew jar
+ */
+plugins {
+    id 'java'
+    id 'com.tridium.niagara' version '1.0'   // Tridium Niagara Gradle plugin
+}
+
+niagara {
+    moduleName   = 'zerotier-rt'
+    moduleVendor = 'Custom'
+    moduleVersion = '1.0.0'
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_11
+    targetCompatibility = JavaVersion.VERSION_11
+}
+
+repositories {
+    mavenCentral()
+    // Tridium's internal Maven repo (configured via Niagara SDK)
+    maven { url "${System.env.NIAGARA_HOME}/lib" }
+}
+
+configurations {
+    niagaraRuntime  // Niagara framework JARs (provided)
+    libzt           // libzt native JAR (bundled)
+}
+
+dependencies {
+    // Niagara N4 framework (provided at runtime by the platform)
+    niagaraRuntime fileTree(dir: "${System.env.NIAGARA_HOME ?: '/opt/niagara'}/modules", include: ['*.jar'])
+    compileOnly configurations.niagaraRuntime
+
+    // libzt Java JAR - must be built from https://github.com/zerotier/libzt
+    // After cloning libzt: ./build.sh host-jar
+    // Copy resulting libzt-*.jar here as libs/libzt-java.jar
+    libzt files('libs/libzt-java.jar')
+    implementation configurations.libzt
+
+    // Testing
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.9.3'
+    testImplementation 'org.mockito:mockito-core:5.3.1'
+}
+
+// Bundle libzt JAR into the module output alongside the driver JAR
+jar {
+    from configurations.libzt.collect { zipTree(it) }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    manifest {
+        attributes(
+            'Module-Name':    'zerotier-rt',
+            'Module-Vendor':  'Custom',
+            'Module-Version': '1.0.0',
+            'Built-Date':     new Date().toString()
+        )
+    }
+}
+
+test {
+    useJUnitPlatform()
+}
+
+// Task to remind developers to build libzt first
+task checkLibzt {
+    doFirst {
+        def jar = file('libs/libzt-java.jar')
+        if (!jar.exists()) {
+            throw new GradleException("""
+=== libzt-java.jar not found ===
+
+Build it from https://github.com/zerotier/libzt:
+  git clone https://github.com/zerotier/libzt
+  cd libzt
+  ./build.sh host-jar          # Linux/macOS
+  copy libzt-<ver>.jar to ${projectDir}/libs/libzt-java.jar
+
+The JAR contains the ZeroTier protocol stack as native JNI library,
+embedded for each platform (Linux x86-64, Linux ARM64, Windows x64).
+""")
+        }
+    }
+}
+compileJava.dependsOn checkLibzt
