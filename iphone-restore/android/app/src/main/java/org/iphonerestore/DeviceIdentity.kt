@@ -26,10 +26,23 @@ data class DeviceIdentity(
     val bdid get() = fields["BDID"]?.toIntOrNull(16)
     val ecid get() = fields["ECID"]
     val serialNumber get() = fields["SRNM"]
+    val ecidValue: Long? get() = ecid?.toULongOrNull(16)?.toLong()
+    val apNonce: ByteArray? get() = fields["NONC"]?.hexToBytesOrNull()
+    val sepNonce: ByteArray? get() = fields["SNON"]?.hexToBytesOrNull()
+
+    /** Adds fields found in other USB strings (iBoot's nonce string). */
+    fun withExtra(text: String): DeviceIdentity =
+        copy(fields = fields + FIELD.findAll(text).associate { m ->
+            m.groupValues[1] to m.groupValues[2].removePrefix("[").removeSuffix("]")
+        })
     val chipName get() = cpid?.let { CHIPS[it]?.first }
     val chipFamily get() = cpid?.let { CHIPS[it]?.second }
 
     companion object {
+        private fun String.hexToBytesOrNull(): ByteArray? =
+            if (length % 2 != 0 || any { it.digitToIntOrNull(16) == null }) null
+            else ByteArray(length / 2) { substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+
         private val FIELD = Regex("""([A-Z]{3,4}):(\[[^\]]*\]|\S+)""")
 
         fun parse(native: String): DeviceIdentity {

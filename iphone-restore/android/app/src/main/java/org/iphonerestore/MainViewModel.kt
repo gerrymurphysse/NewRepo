@@ -14,6 +14,12 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.iphonerestore.restore.BuildManifest
+import org.iphonerestore.restore.RemoteZip
+import org.iphonerestore.restore.Tss
+import org.iphonerestore.restore.TssDevice
+import org.iphonerestore.restore.TssResult
+import android.os.StatFs
 import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -28,8 +34,14 @@ data class UiState(
     val identity: DeviceIdentity? = null,
     val model: DeviceModel? = null,
     val firmwares: List<Firmware> = emptyList(),
+    val selected: Int = 0,
+    val signing: SigningCheck? = null,
     val busy: Boolean = false,
-)
+) {
+    val selectedFirmware get() = firmwares.getOrNull(selected)
+}
+
+data class SigningCheck(val ok: Boolean?, val text: String)
 
 class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private val usb = app.getSystemService(UsbManager::class.java)
@@ -38,6 +50,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         private set
     val log = mutableStateListOf<String>()
     val libusbVersion: String = runCatching { NativeUsb.libusbVersion() }.getOrElse { "not loaded" }
+    val download = DownloadService.status
 
     init {
         log("App started, libusb $libusbVersion")
@@ -92,7 +105,11 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun onDetached(dev: UsbDevice?) {
         if (dev != null && dev.vendorId != APPLE_VID) return
         log("iPhone disconnected")
-        state = UiState(status = "iPhone disconnected", detail = "Plug it back in to continue.")
+        state = state.copy(
+            busy = false,
+            status = "iPhone disconnected",
+            detail = "Plug it back in to continue. A firmware download keeps going without it.",
+        )
     }
 
     private fun <T> withConnection(dev: UsbDevice, block: (Int) -> T): T {
@@ -107,8 +124,13 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private fun probe(dev: UsbDevice) = viewModelScope.launch {
         state = state.copy(busy = true, status = "Reading iPhone…", detail = "")
         try {
-            val native = withContext(Dispatchers.IO) { withConnection(dev) { NativeUsb.readIdentity(it) } }
-            val id = DeviceIdentity.parse(native)
+            val (native, extra) = withContext(Dispatchers.IO) {
+                withConnection(dev) { fd ->
+                    NativeUsb.readIdentity(fd) to (1..4).joinToString(" ") { i -> NativeUsb.readString(fd, i) }
+                }
+            }
+            val id = DeviceIdentity.parse(native).withExtra(extra)
+            log("Nonce: " + if (id.apNonce != null) "read from device" else "not reported (a random one is used for the check)")
             log("Identity (${id.mode.label}): ${id.raw}")
             if (id.mode == AppleMode.NORMAL || id.mode == AppleMode.OTHER) {
                 state = UiState(
@@ -153,10 +175,13 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 detail = "Couldn't reach the firmware catalogue (no internet?). Showing the chip family instead."
             }
         }
+        firmwares.firstOrNull()?.let { DownloadService.refreshFromDisk(app, it) }
         state = state.copy(
             busy = false,
             model = model,
             firmwares = firmwares,
+            selected = 0,
+            signing = null,
             detail = detail.ifEmpty {
                 if (id.mode == AppleMode.RECOVERY)
                     "Connected. You can try a normal boot first: it keeps your data. A full restore arrives in a later version."
@@ -193,8 +218,81 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun select(index: Int) {
+        val fw = state.firmwares.getOrNull(index) ?: return
+        state = state.copy(selected = index, signing = null)
+        DownloadService.refreshFromDisk(app, fw)
+    }
+
+    /** Reads the firmware's BuildManifest remotely and asks Apple to sign it for this iPhone. */
+    fun checkSigning() {
+        val id = state.identity ?: return
+        val fw = state.selectedFirmware ?: return
+        val ecid = id.ecidValue
+        val cpid = id.cpid
+        val bdid = id.bdid
+        if (ecid == null || cpid == null || bdid == null) {
+            state = state.copy(signing = SigningCheck(false, "The iPhone didn't report its ECID/chip/board. Reconnect it in recovery mode."))
+            return
+        }
+        viewModelScope.launch {
+            state = state.copy(busy = true, signing = SigningCheck(null, "Reading the firmware's manifest…"))
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val manifest = BuildManifest.parse(RemoteZip(fw.url).read("BuildManifest.plist"))
+                    log("Manifest: iOS ${manifest.productVersion} (${manifest.productBuild}), ${manifest.identities.size} build identities")
+                    val identity = manifest.eraseIdentity(cpid, bdid)
+                        ?: throw IOException("This firmware has no restore identity for board %02X".format(bdid))
+                    withContext(Dispatchers.Main) { state = state.copy(signing = SigningCheck(null, "Asking Apple…")) }
+                    Tss.send(
+                        Tss.buildRequest(
+                            identity,
+                            TssDevice(ecid, cpid, bdid, id.apNonce, id.sepNonce, id.mode == AppleMode.DFU),
+                        ),
+                    )
+                }
+                val check = when (result) {
+                    is TssResult.Signed -> {
+                        log("Apple signed iOS ${fw.version} for this iPhone (ticket ${result.apImg4Ticket.size} bytes)")
+                        SigningCheck(true, "Apple will install iOS ${fw.version} on this iPhone.")
+                    }
+                    is TssResult.Refused -> {
+                        log("Apple refused: ${result.status} ${result.message}")
+                        SigningCheck(false, "Apple refused (${result.status}): ${result.message}")
+                    }
+                }
+                state = state.copy(busy = false, signing = check)
+            } catch (e: Exception) {
+                log("Signing check failed: ${e.message}")
+                state = state.copy(busy = false, signing = SigningCheck(false, "Check failed: ${e.message}"))
+            }
+        }
+    }
+
+    /** Returns an error message, or null if the download started. */
+    fun startDownload(): String? {
+        val fw = state.selectedFirmware ?: return "Pick an iOS version first"
+        val dir = DownloadService.firmwareDir(app)
+        val part = java.io.File(dir, fw.fileName + ".part")
+        val needed = fw.sizeBytes - (if (part.exists()) part.length() else 0) + 500_000_000L
+        val free = StatFs(dir.path).availableBytes
+        if (free < needed) {
+            val msg = "Not enough space: need %.1f GB free, have %.1f GB.".format(needed / 1e9, free / 1e9)
+            log(msg)
+            return msg
+        }
+        log("Downloading ${fw.fileName} (%.1f GB) to ${dir.path}".format(fw.sizeBytes / 1e9))
+        DownloadService.start(app, fw)
+        return null
+    }
+
+    fun pauseDownload() {
+        log("Pausing download")
+        DownloadService.pause(app)
+    }
+
     fun logText(): String = buildString {
-        appendLine("iPhone Restore 0.1 (Phase 1), libusb $libusbVersion")
+        appendLine("iPhone Restore 0.2 (Phase 2), libusb $libusbVersion")
         log.forEach { appendLine(it) }
     }
 }

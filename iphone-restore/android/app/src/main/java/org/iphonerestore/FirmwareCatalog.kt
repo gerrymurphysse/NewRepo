@@ -15,7 +15,10 @@ data class Firmware(
     val sizeBytes: Long,
     val url: String,
     val signed: Boolean,
-)
+    val sha1: String?,
+) {
+    val fileName get() = url.substringAfterLast('/')
+}
 
 /**
  * Looks up the exact model and the iOS versions Apple currently signs, using
@@ -69,6 +72,7 @@ object FirmwareCatalog {
                     sizeBytes = it.optLong("filesize"),
                     url = it.getString("url"),
                     signed = it.optBoolean("signed"),
+                    sha1 = it.optString("sha1sum").takeIf { s -> s.length == 40 },
                 )
             }
             .filter { it.signed }

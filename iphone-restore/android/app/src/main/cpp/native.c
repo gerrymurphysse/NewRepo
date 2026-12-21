@@ -104,3 +104,16 @@ Java_org_iphonerestore_NativeUsb_sendCommand(JNIEnv *env, jclass cls, jint fd, j
     libusb_close(h);
     return r;
 }
+
+/* Reads USB string descriptor [index] as ASCII; returns "" if it doesn't exist. */
+JNIEXPORT jstring JNICALL
+Java_org_iphonerestore_NativeUsb_readString(JNIEnv *env, jclass cls, jint fd, jint index)
+{
+    libusb_device_handle *h = open_fd(env, fd);
+    if (!h) return NULL;
+    unsigned char buf[256] = "";
+    int r = libusb_get_string_descriptor_ascii(h, (uint8_t)index, buf, sizeof buf);
+    libusb_close(h);
+    if (r < 0) buf[0] = '\0';
+    return (*env)->NewStringUTF(env, (const char *)buf);
+}

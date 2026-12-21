@@ -11,7 +11,16 @@ import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.RadioButton
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.semantics.Role
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -53,6 +62,15 @@ import androidx.core.content.ContextCompat
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    private fun startDownload() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        vm.startDownload()?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
+    }
 
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -75,7 +93,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
-                MainScreen(vm, onCopyLog = ::copyLog)
+                MainScreen(vm, onCopyLog = ::copyLog, onDownload = ::startDownload)
             }
         }
         if (savedInstanceState == null) vm.scan()
@@ -107,8 +125,9 @@ private fun Intent.usbDevice(): UsbDevice? =
     else @Suppress("DEPRECATION") getParcelableExtra(UsbManager.EXTRA_DEVICE)
 
 @Composable
-private fun MainScreen(vm: MainViewModel, onCopyLog: () -> Unit) {
+private fun MainScreen(vm: MainViewModel, onCopyLog: () -> Unit, onDownload: () -> Unit) {
     val s = vm.state
+    val dl by vm.download.collectAsState()
     var confirmBoot by remember { mutableStateOf(false) }
 
     Scaffold { pad ->
@@ -123,7 +142,7 @@ private fun MainScreen(vm: MainViewModel, onCopyLog: () -> Unit) {
             Column(Modifier.widthIn(max = 720.dp)) {
                 Text("iPhone Restore", style = MaterialTheme.typography.headlineMedium)
                 Text(
-                    "Phase 1 preview · libusb ${vm.libusbVersion}",
+                    "Phase 2 preview · libusb ${vm.libusbVersion}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -161,9 +180,40 @@ private fun MainScreen(vm: MainViewModel, onCopyLog: () -> Unit) {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("iOS versions Apple will install", style = MaterialTheme.typography.titleMedium)
-                        s.firmwares.forEach { fw ->
-                            Field("iOS ${fw.version}", "build ${fw.buildId} · %.1f GB".format(fw.sizeBytes / 1e9))
+                        s.firmwares.forEachIndexed { i, fw ->
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .selectable(selected = i == s.selected, enabled = dl !is DownloadStatus.Running,
+                                        role = Role.RadioButton) { vm.select(i) },
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                RadioButton(selected = i == s.selected, onClick = null)
+                                Spacer(Modifier.size(8.dp))
+                                Text("iOS ${fw.version}", fontWeight = FontWeight.Medium)
+                                Spacer(Modifier.size(8.dp))
+                                Text("build ${fw.buildId} · %.1f GB".format(fw.sizeBytes / 1e9),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
+
+                        Spacer(Modifier.size(8.dp))
+                        OutlinedButton(onClick = vm::checkSigning, enabled = !s.busy && s.identity?.ecid != null) {
+                            Text("Check with Apple")
+                        }
+                        s.signing?.let { sc ->
+                            Text(
+                                (when (sc.ok) { true -> "✓ "; false -> "✗ "; null -> "" }) + sc.text,
+                                color = when (sc.ok) {
+                                    true -> MaterialTheme.colorScheme.primary
+                                    false -> MaterialTheme.colorScheme.error
+                                    null -> MaterialTheme.colorScheme.onSurface
+                                },
+                            )
+                        }
+
+                        Spacer(Modifier.size(8.dp))
+                        DownloadSection(dl, s.selectedFirmware, onDownload, vm::pauseDownload)
                     }
                 }
             }
@@ -212,6 +262,37 @@ private fun MainScreen(vm: MainViewModel, onCopyLog: () -> Unit) {
             },
             dismissButton = { TextButton(onClick = { confirmBoot = false }) { Text("Cancel") } },
         )
+    }
+}
+
+@Composable
+private fun DownloadSection(dl: DownloadStatus, fw: Firmware?, onDownload: () -> Unit, onPause: () -> Unit) {
+    fun gb(b: Long) = "%.2f GB".format(b / 1e9)
+    when (dl) {
+        is DownloadStatus.Running -> {
+            val f = if (dl.total > 0) dl.done.toFloat() / dl.total else 0f
+            Text(if (dl.phase == "verifying") "Checking the file… ${(f * 100).toInt()}%"
+                 else "Downloading: ${gb(dl.done)} of ${gb(dl.total)} (${(f * 100).toInt()}%)")
+            LinearProgressIndicator(progress = { f }, modifier = Modifier.fillMaxWidth())
+            if (dl.phase != "verifying") OutlinedButton(onClick = onPause) { Text("Pause") }
+        }
+        is DownloadStatus.Paused -> {
+            Text("Paused at ${gb(dl.done)} of ${gb(dl.total)}")
+            LinearProgressIndicator(progress = { if (dl.total > 0) dl.done.toFloat() / dl.total else 0f },
+                modifier = Modifier.fillMaxWidth())
+            Button(onClick = onDownload) { Text("Resume download") }
+        }
+        is DownloadStatus.Done -> Text("✓ Firmware downloaded and verified: ${dl.file.name}",
+            color = MaterialTheme.colorScheme.primary)
+        is DownloadStatus.Failed -> {
+            Text(dl.message, color = MaterialTheme.colorScheme.error)
+            Button(onClick = onDownload) { Text("Retry download") }
+        }
+        DownloadStatus.Idle -> fw?.let {
+            Text("Wi-Fi recommended. Keep the Fold charging: it takes a while.",
+                style = MaterialTheme.typography.bodySmall)
+            Button(onClick = onDownload) { Text("Download iOS ${it.version} (${"%.1f".format(it.sizeBytes / 1e9)} GB)") }
+        }
     }
 }
 
