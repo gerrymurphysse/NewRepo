@@ -5,7 +5,7 @@ DFU/recovery mode over a USB-C cable, without a computer.
 
 | Phase | What | Status |
 |---|---|---|
-| 0 | Feasibility test in Termux: can the Fold read the iPhone in DFU mode? | **ready to run** |
+| 0 | Feasibility test in Termux: can the Fold read the iPhone in DFU mode? | **passed** (Z Fold 8, no root, iPhone 12 in recovery mode) |
 | 1 | Android project + native libraries (libusb, libirecovery, libimobiledevice…) | todo |
 | 2 | Firmware (IPSW) download + Apple signing request | todo |
 | 3 | Send iBSS/iBEC, reach recovery mode, handle reconnects | todo |
