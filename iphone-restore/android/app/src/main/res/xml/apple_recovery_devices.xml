@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Apple vendor ID 0x05AC = 1452. Product IDs: DFU 0x1227, recovery 0x1280-0x1283. -->
+<resources>
+    <usb-device vendor-id="1452" product-id="4647" />
+    <usb-device vendor-id="1452" product-id="4736" />
+    <usb-device vendor-id="1452" product-id="4737" />
+    <usb-device vendor-id="1452" product-id="4738" />
+    <usb-device vendor-id="1452" product-id="4739" />
+</resources>
