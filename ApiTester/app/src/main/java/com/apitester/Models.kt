@@ -45,6 +45,7 @@ data class ApiRequest(
     val form: List<KeyValue> = emptyList(),
     val followRedirects: Boolean = true,
     val timeoutSeconds: Int = 30,
+    val allowUntrustedCertificates: Boolean = false,
 ) {
     /** HTTP libraries, OkHttp included, refuse to send a body with these. */
     val allowsBody get() = method != "GET" && method != "HEAD"
@@ -80,5 +81,5 @@ sealed interface ResponseState {
     data object Idle : ResponseState
     data object Loading : ResponseState
     data class Success(val response: ApiResponse) : ResponseState
-    data class Failure(val message: String) : ResponseState
+    data class Failure(val message: String, val untrustedCertificate: Boolean = false) : ResponseState
 }

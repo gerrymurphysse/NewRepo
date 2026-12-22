@@ -29,6 +29,7 @@ class MainViewModel(private val store: RequestStore) : ViewModel() {
         private set
     var history by mutableStateOf(emptyList<HistoryEntry>())
         private set
+    var variables by mutableStateOf(emptyList<KeyValue>())
     var responseState by mutableStateOf<ResponseState>(ResponseState.Idle)
         private set
 
@@ -42,6 +43,7 @@ class MainViewModel(private val store: RequestStore) : ViewModel() {
         request = data.draft
         saved = data.saved
         history = data.history
+        variables = data.variables
     }
 
     fun edit(change: (ApiRequest) -> ApiRequest) {
@@ -61,13 +63,13 @@ class MainViewModel(private val store: RequestStore) : ViewModel() {
         sendJob = viewModelScope.launch {
             var status: Int? = null
             responseState = try {
-                val response = engine.send(sent)
+                val response = engine.send(sent.resolve(variables))
                 status = response.status
                 ResponseState.Success(response)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                ResponseState.Failure(describeError(e, sent.timeoutSeconds))
+                ResponseState.Failure(describeError(e, sent.timeoutSeconds), isUntrustedCertificate(e))
             }
             if (sent.url.isNotBlank()) {
                 history = (listOf(HistoryEntry(sent, status, System.currentTimeMillis())) + history)
@@ -75,6 +77,11 @@ class MainViewModel(private val store: RequestStore) : ViewModel() {
                 persist()
             }
         }
+    }
+
+    fun allowCertificateAndSend() {
+        edit { it.copy(allowUntrustedCertificates = true) }
+        send()
     }
 
     fun cancel() {
@@ -98,7 +105,7 @@ class MainViewModel(private val store: RequestStore) : ViewModel() {
     }
 
     fun persist() {
-        val data = StoredData(request, saved, history)
+        val data = StoredData(request, saved, history, variables)
         writeScope.launch { store.save(data) }
     }
 }

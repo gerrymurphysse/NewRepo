@@ -11,9 +11,13 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.test.espresso.Espresso
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -78,6 +82,42 @@ class AppTest {
         screenshot("folded-request")
     }
 
+    @Test
+    fun importsCurlFillsVariableAndAllowsCertificateOnRequest() {
+        val certificate = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
+        val tls = HandshakeCertificates.Builder().heldCertificate(certificate).build()
+        val secure = MockWebServer()
+        secure.useHttps(tls.sslSocketFactory())
+        secure.start()
+        secure.enqueue(MockResponse.Builder().body("hello").build())
+
+        compose.onNodeWithContentDescription("Saved requests, history and variables").performClick()
+        compose.onNodeWithText("Variables").performClick()
+        compose.onNodeWithText("Add variable").performClick()
+        compose.onNode(hasSetTextAction() and hasText("Name")).performTextInput("baseUrl")
+        compose.onNode(hasSetTextAction() and hasText("Value")).performTextInput(secure.url("/").toString())
+        Espresso.pressBack()
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText("Import cURL").performClick()
+        compose.onNode(hasSetTextAction() and hasText("Paste", substring = true))
+            .performTextInput("curl '{{baseUrl}}x' -H 'X-A: 1'")
+        compose.onNodeWithText("Import").performClick()
+        compose.onNodeWithText("Send").performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Allow and retry").fetchSemanticsNodes().isNotEmpty()
+        }
+        screenshot("untrusted")
+        compose.onNodeWithText("Allow and retry").performScrollTo().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("hello").fetchSemanticsNodes().isNotEmpty() }
+        screenshot("allowed")
+        var sent = secure.takeRequest()
+        // The refused handshake is recorded too, as a request that never arrived.
+        if (sent.failure != null) sent = secure.takeRequest()
+        assertEquals("/x", sent.url.encodedPath)
+        assertEquals("1", sent.headers["X-A"])
+        secure.close()
+    }
+
     // Default screen size: on larger ones, any Material dialog with a text field hangs Robolectric.
     @Test @Config(qualifiers = "+night")
     fun savesAndReopensRequest() {
@@ -87,9 +127,13 @@ class AppTest {
         compose.onNode(hasText("Save request") and hasClickAction()).performClick()
         compose.onNodeWithContentDescription("New request").performClick()
         compose.onNodeWithText("example.com/a").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Saved requests and history").performClick()
+        compose.onNodeWithContentDescription("Saved requests, history and variables").performClick()
         compose.waitForIdle()
         screenshot("library-dark")
+        compose.onNodeWithText("Variables").performClick()
+        compose.onNodeWithText("Add variable").performClick()
+        screenshot("variables-dark")
+        compose.onNodeWithText("Saved").performClick()
         compose.onNodeWithText("My call").performClick()
         compose.onNodeWithText("example.com/a").assertIsDisplayed()
     }

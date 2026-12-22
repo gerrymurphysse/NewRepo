@@ -66,7 +66,7 @@ fun RequestPane(viewModel: MainViewModel, modifier: Modifier = Modifier) {
                     0 -> KeyValueEditor("parameter", request.params) { list -> edit { it.copy(params = list) } }
                     1 -> KeyValueEditor("header", request.headers) { list -> edit { it.copy(headers = list) } }
                     2 -> AuthEditor(request.auth) { auth -> edit { it.copy(auth = auth) } }
-                    3 -> BodyEditor(request, edit)
+                    3 -> BodyEditor(request, viewModel.variables, edit)
                     4 -> OptionsEditor(request, edit)
                 }
             }
@@ -80,7 +80,7 @@ private fun tabTitle(name: String, items: List<KeyValue>): String {
 }
 
 @Composable
-private fun KeyValueEditor(kind: String, items: List<KeyValue>, onChange: (List<KeyValue>) -> Unit) {
+fun KeyValueEditor(kind: String, items: List<KeyValue>, onChange: (List<KeyValue>) -> Unit) {
     items.forEach { item ->
         fun update(changed: KeyValue) = onChange(items.map { if (it.id == item.id) changed else it })
         key(item.id) {
@@ -158,7 +158,11 @@ private fun SecretField(label: String, value: String, onChange: (String) -> Unit
 }
 
 @Composable
-private fun BodyEditor(request: ApiRequest, edit: ((ApiRequest) -> ApiRequest) -> Unit) {
+private fun BodyEditor(
+    request: ApiRequest,
+    variables: List<KeyValue>,
+    edit: ((ApiRequest) -> ApiRequest) -> Unit,
+) {
     if (!request.allowsBody) {
         Text("${request.method} requests are sent without a body.", style = MaterialTheme.typography.bodyMedium)
         return
@@ -169,9 +173,11 @@ private fun BodyEditor(request: ApiRequest, edit: ((ApiRequest) -> ApiRequest) -
         BodyType.FORM -> KeyValueEditor("field", request.form) { list -> edit { it.copy(form = list) } }
         BodyType.JSON, BodyType.TEXT -> {
             val isJson = request.bodyType == BodyType.JSON
-            val error = remember(request.body, isJson) {
-                if (isJson && request.body.isNotBlank()) jsonError(request.body) else null
-            }
+            val filled = remember(request.body, variables) { substitute(request.body, variables) }
+            val error = remember(filled, isJson) { if (isJson && filled.isNotBlank()) jsonError(filled) else null }
+            val unknown = remember(filled) { unresolved(filled) }
+            // An unquoted {{variable}} is valid only once filled in, and formatting would split it.
+            val canFormat = remember(request.body) { request.body.isNotBlank() && jsonError(request.body) == null }
             OutlinedTextField(
                 request.body, { text -> edit { it.copy(body = text) } }, Modifier.fillMaxWidth(),
                 label = { Text(if (isJson) "JSON body" else "Text body") },
@@ -181,10 +187,16 @@ private fun BodyEditor(request: ApiRequest, edit: ((ApiRequest) -> ApiRequest) -
                 supportingText = error?.let { { Text("Not valid JSON. You can still send it.\n$it") } },
                 keyboardOptions = PLAIN_TEXT,
             )
+            if (unknown.isNotEmpty()) {
+                Text(
+                    "No value set, so sent as written: ${unknown.joinToString()}",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
             if (isJson) {
                 TextButton(
                     { edit { it.copy(body = indentJson(it.body)) } },
-                    enabled = request.body.isNotBlank() && error == null,
+                    enabled = canFormat,
                 ) { Text("Format JSON") }
             }
         }
@@ -196,6 +208,21 @@ private fun OptionsEditor(request: ApiRequest, edit: ((ApiRequest) -> ApiRequest
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Follow redirects", Modifier.weight(1f))
         Switch(request.followRedirects, { on -> edit { it.copy(followRedirects = on) } })
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Allow untrusted certificates")
+            Text(
+                "Skips the check that the server is genuine. Use only with servers you know.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            request.allowUntrustedCertificates,
+            { on -> edit { it.copy(allowUntrustedCertificates = on) } },
+            Modifier.padding(start = 12.dp),
+        )
     }
     Text("Timeout")
     Choices(listOf(10, 30, 60, 300), request.timeoutSeconds, { "$it s" }) { seconds ->

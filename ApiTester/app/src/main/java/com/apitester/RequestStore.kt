@@ -12,6 +12,7 @@ data class StoredData(
     val draft: ApiRequest = ApiRequest(),
     val saved: List<SavedRequest> = emptyList(),
     val history: List<HistoryEntry> = emptyList(),
+    val variables: List<KeyValue> = emptyList(),
 )
 
 /** Keeps everything in one JSON file in the app's private storage. */

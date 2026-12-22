@@ -18,8 +18,11 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.ConnectException
 import java.net.UnknownHostException
+import java.security.cert.CertPathValidatorException
+import java.security.cert.CertificateException
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
+import javax.net.ssl.SSLPeerUnverifiedException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -39,6 +42,7 @@ class HttpEngine(private val maxBodyBytes: Long = 5L * 1024 * 1024) {
             .readTimeout(timeout, TimeUnit.SECONDS)
             .writeTimeout(timeout, TimeUnit.SECONDS)
             .callTimeout(timeout, TimeUnit.SECONDS)
+            .apply { if (request.allowUntrustedCertificates) trustEveryServer() }
             .build()
         val call = client.newCall(buildRequest(request))
         val start = System.nanoTime()
@@ -138,10 +142,7 @@ fun buildRequest(request: ApiRequest): Request {
             }
             BodyType.FORM -> {
                 header("Content-Type", "application/x-www-form-urlencoded")
-                val form = FormBody.Builder().apply {
-                    request.form.filter { it.isActive }.forEach { add(it.name.trim(), it.value) }
-                }.build()
-                body = Buffer().also(form::writeTo).readByteArray().toRequestBody()
+                body = encodeForm(request.form).toByteArray().toRequestBody()
             }
         }
     }
@@ -151,6 +152,13 @@ fun buildRequest(request: ApiRequest): Request {
     listed.forEach { builder.removeHeader(it.name.trim()) }
     listed.forEach { header(it.name, it.value, add = true) }
     return builder.method(request.method, body).build()
+}
+
+fun encodeForm(fields: List<KeyValue>): String {
+    val form = FormBody.Builder().apply {
+        fields.filter { it.isActive }.forEach { add(it.name.trim(), it.value) }
+    }.build()
+    return Buffer().also(form::writeTo).readUtf8()
 }
 
 private val LOCAL_HOST = Regex("""^(localhost|\d{1,3}(\.\d{1,3}){3}|\[.*])(:|/|\?|$).*""", RegexOption.IGNORE_CASE)
@@ -168,11 +176,21 @@ fun parseUrl(input: String): HttpUrl {
         ?: throw InvalidRequestException("That URL isn't valid. It should look like https://api.example.com/users")
 }
 
+/** Whether the server was refused only because its certificate can't be trusted or names another host. */
+fun isUntrustedCertificate(error: Throwable): Boolean =
+    error is SSLPeerUnverifiedException ||
+        error is SSLException && generateSequence<Throwable>(error) { it.cause }.take(10)
+            .any { it is CertificateException || it is CertPathValidatorException }
+
 fun describeError(error: Throwable, timeoutSeconds: Int): String = when (error) {
     is InvalidRequestException -> error.message!!
     is UnknownHostException -> "Couldn't find that host. Check the address and your connection."
     is InterruptedIOException -> "No complete response within $timeoutSeconds s."
     is ConnectException -> "Couldn't connect. ${error.message.orEmpty()}"
-    is SSLException -> "Secure connection failed. ${error.message.orEmpty()}"
+    is SSLException -> {
+        val summary =
+            if (isUntrustedCertificate(error)) "The server's certificate isn't trusted." else "Secure connection failed."
+        "$summary ${error.message.orEmpty()}"
+    }
     else -> "Request failed. ${error.message ?: error.javaClass.simpleName}"
 }.trim()

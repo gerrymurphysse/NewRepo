@@ -14,7 +14,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -41,7 +44,7 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 /** Android's clipboard rejects, with a crash, anything near 1 MB (two bytes per character). */
-private const val MAX_COPY_CHARS = 200_000
+const val MAX_COPY_CHARS = 200_000
 
 private const val MAX_LINE_CHARS = 1_000
 
@@ -51,9 +54,19 @@ fun ResponsePane(viewModel: MainViewModel, bodyScroll: LazyListState, modifier: 
         ResponseState.Idle -> Centered(modifier) { Hint("Send a request to see the response.") }
         ResponseState.Loading -> Centered(modifier) { CircularProgressIndicator() }
         is ResponseState.Failure -> SelectionContainer(modifier) {
-            Column(Modifier.fillMaxSize().padding(16.dp)) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
                 Text("No response", style = MaterialTheme.typography.titleMedium)
                 Text(state.message, color = MaterialTheme.colorScheme.error)
+                if (state.untrustedCertificate) {
+                    Text(
+                        "If you know this server, you can skip the certificate check for this request. " +
+                            "Anyone on the network could then pose as the server and read what you send.",
+                        Modifier.padding(top = 12.dp),
+                    )
+                    Button(viewModel::allowCertificateAndSend, Modifier.padding(top = 12.dp)) {
+                        Text("Allow and retry")
+                    }
+                }
             }
         }
         is ResponseState.Success -> ResponseView(state.response, viewModel, bodyScroll, modifier)

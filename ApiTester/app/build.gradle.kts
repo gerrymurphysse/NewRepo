@@ -13,8 +13,8 @@ android {
         applicationId = "com.apitester"
         minSdk = 31
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
 
     buildFeatures {
@@ -50,6 +50,8 @@ dependencies {
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.junit)
     testImplementation(libs.mockwebserver)
+    testImplementation(libs.okhttp.tls)
+    testImplementation(libs.espresso)
     testImplementation(libs.robolectric)
     testImplementation(libs.compose.ui.test)
     debugImplementation(libs.compose.ui.test.manifest)

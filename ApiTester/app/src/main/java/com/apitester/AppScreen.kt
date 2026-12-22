@@ -1,5 +1,7 @@
 package com.apitester
 
+import android.content.ClipData
+import android.os.PersistableBundle
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,13 +19,16 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DrawerValue
@@ -41,6 +46,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,6 +64,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -77,6 +86,9 @@ fun ApiTesterApp(viewModel: MainViewModel) {
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     var showSave by rememberSaveable { mutableStateOf(false) }
+    var showImport by rememberSaveable { mutableStateOf(false) }
+    val snackbar = remember { SnackbarHostState() }
+    val clipboard = LocalClipboard.current
     var page by rememberSaveable { mutableIntStateOf(0) }
 
     val bodyScroll = rememberSaveable(viewModel.responseState, saver = LazyListState.Saver) { LazyListState() }
@@ -95,12 +107,32 @@ fun ApiTesterApp(viewModel: MainViewModel) {
         Unit
     }
 
+    val copyCurl = {
+        scope.launch {
+            val message = try {
+                val command = toCurl(viewModel.request.resolve(viewModel.variables))
+                if (command.length > MAX_COPY_CHARS) throw InvalidRequestException("The request is too long to copy.")
+                val clip = ClipData.newPlainText("cURL", command)
+                // The command can hold a token, so Android shouldn't show it in its clipboard preview.
+                clip.description.extras =
+                    PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+                clipboard.setClipEntry(ClipEntry(clip))
+                "Copied as cURL"
+            } catch (e: InvalidRequestException) {
+                e.message!!
+            }
+            snackbar.showSnackbar(message)
+        }
+        Unit
+    }
+
     ModalNavigationDrawer(
         drawerState = drawer,
         drawerContent = { ModalDrawerSheet { Library(viewModel, open) } },
     ) {
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(snackbar) },
             topBar = {
                 TopAppBar(
                     title = { Text("API Tester") },
@@ -108,11 +140,12 @@ fun ApiTesterApp(viewModel: MainViewModel) {
                         IconButton({
                             focus.clearFocus()
                             scope.launch { drawer.open() }
-                        }) { Icon(Icons.Default.Menu, "Saved requests and history") }
+                        }) { Icon(Icons.Default.Menu, "Saved requests, history and variables") }
                     },
                     actions = {
                         IconButton({ open(ApiRequest()) }) { Icon(Icons.Default.Add, "New request") }
                         TextButton({ showSave = true }) { Text("Save") }
+                        CurlMenu(onImport = { showImport = true }, onCopy = copyCurl)
                     },
                 )
             },
@@ -144,6 +177,9 @@ fun ApiTesterApp(viewModel: MainViewModel) {
         }
     }
 
+    if (showImport) {
+        ImportDialog(onDismiss = { showImport = false }, onImport = { showImport = false; open(it) })
+    }
     if (showSave) {
         SaveDialog(onDismiss = { showSave = false }, onSave = { viewModel.save(it); showSave = false })
     }
@@ -200,6 +236,53 @@ private fun RequestLine(viewModel: MainViewModel, send: () -> Unit) {
 }
 
 @Composable
+private fun CurlMenu(onImport: () -> Unit, onCopy: () -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton({ expanded = true }) { Icon(Icons.Default.MoreVert, "More") }
+        DropdownMenu(expanded, { expanded = false }) {
+            DropdownMenuItem({ Text("Import cURL") }, { expanded = false; onImport() })
+            DropdownMenuItem({ Text("Copy as cURL") }, { expanded = false; onCopy() })
+        }
+    }
+}
+
+@Composable
+private fun ImportDialog(onDismiss: () -> Unit, onImport: (ApiRequest) -> Unit) {
+    var command by rememberSaveable { mutableStateOf("") }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Import cURL") },
+        text = {
+            OutlinedTextField(
+                command,
+                { command = it; error = null },
+                label = { Text("Paste a curl command") },
+                minLines = 3,
+                maxLines = 10,
+                isError = error != null,
+                supportingText = error?.let { { Text(it) } },
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+            )
+        },
+        confirmButton = {
+            TextButton(
+                {
+                    try {
+                        onImport(parseCurl(command))
+                    } catch (e: InvalidRequestException) {
+                        error = e.message
+                    }
+                },
+                enabled = command.isNotBlank(),
+            ) { Text("Import") }
+        },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
 private fun SaveDialog(onDismiss: () -> Unit, onSave: (String) -> Unit) {
     var name by rememberSaveable { mutableStateOf("") }
     AlertDialog(
@@ -221,6 +304,14 @@ private fun Library(viewModel: MainViewModel, open: (ApiRequest) -> Unit) {
     PrimaryTabRow(tab) {
         Tab(tab == 0, { tab = 0 }, text = { Text("Saved") })
         Tab(tab == 1, { tab = 1 }, text = { Text("History") })
+        Tab(tab == 2, { tab = 2 }, text = { Text("Variables") })
+    }
+    if (tab == 2) {
+        Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(8.dp)) {
+            Hint("Use a variable anywhere in a request by writing its name in double braces, like {{baseUrl}}.")
+            KeyValueEditor("variable", viewModel.variables) { viewModel.variables = it }
+        }
+        return
     }
     LazyColumn(Modifier.fillMaxSize()) {
         if (tab == 0) {

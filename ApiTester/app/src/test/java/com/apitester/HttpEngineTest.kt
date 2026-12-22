@@ -7,6 +7,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -142,6 +144,23 @@ class HttpEngineTest {
             buildRequest(ApiRequest(url = "x.com", auth = Auth(AuthType.BEARER, token = "sécret")))
         }
         assertFalse(error.message!!.contains("cret"))
+    }
+
+    @Test fun untrustedCertificatesNeedTheOption() {
+        // Issued for another host, so this covers the host name check as well.
+        val certificate = HeldCertificate.Builder().addSubjectAlternativeName("other.example").build()
+        val secure = MockWebServer()
+        secure.useHttps(HandshakeCertificates.Builder().heldCertificate(certificate).build().sslSocketFactory())
+        secure.start()
+        secure.enqueue(MockResponse())
+        val request = ApiRequest(url = secure.url("/").toString())
+        fun refused() = assertThrows(IOException::class.java) { runBlocking { engine.send(request) } }
+        assertTrue(isUntrustedCertificate(refused()))
+        val allowed = runBlocking { engine.send(request.copy(allowUntrustedCertificates = true)) }
+        assertEquals(200, allowed.status)
+        // The connection opened without checks must not be reused by a request that wants them.
+        assertTrue(isUntrustedCertificate(refused()))
+        secure.close()
     }
 
     @Test fun guessesScheme() {
